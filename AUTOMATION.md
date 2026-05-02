@@ -1,0 +1,134 @@
+# Linux Window Automation Guide
+
+Этот документ описывает логику создания скриптов для автоматизации рабочих пространств в Linux (X11/Cinnamon) с использованием Bash, `wmctrl` и `xdotool`.
+
+## 🤖 SudoLang Interface: WindowManager
+
+```sudolang
+WindowManager {
+  State {
+    monitors: Map<Name, Coordinates>
+    workspaces: List<ID>
+    apps: List<{
+      name: String,
+      launch_cmd: String,
+      window_title_pattern: String,
+      target_monitor: Name,
+      target_workspace: WorkspaceOverride | ActiveWorkspace
+    }>
+  }
+
+  Constraints {
+    - Use X11 environment (Linux Mint/Cinnamon).
+    - Default behavior: open and move windows on the currently active workspace.
+    - If a script defines `WORKSPACE` near the top, use that value as the target workspace instead of the active workspace.
+    - Detect active workspace at runtime with `wmctrl -d | awk '$2 == "*" {print $1}'` only when `WORKSPACE` is not set.
+    - Always un-maximize windows before moving.
+    - Use `sleep` delays (0.5s) between state changes to prevent WM race conditions.
+    - Prefer `xdotool windowmove` for coordinate precision.
+    - Re-maximize after successful placement.
+  }
+
+  GenerateScript() {
+    1. Header: #!/bin/bash + dependency checks.
+    2. Constants: Define monitor coordinates as variables.
+    3. Workspace Phase: If `WORKSPACE` is set, use it; otherwise detect the active workspace once at script startup.
+    4. Launch Phase: Run all `apps.launch_cmd` in background (&).
+    5. Move Phase: For each app, implement a polling loop (40 iterations):
+       a. Find WID (Window ID) via `wmctrl -l`.
+       b. Move to the configured workspace or the active workspace detected at startup.
+       c. Remove maximized states.
+       d. `windowmove` to monitor coordinates.
+       e. Add maximized states back.
+    6. Launcher Phase: Create a trusted `.desktop` launcher on the desktop for the new script.
+    7. Footer: Done message.
+  }
+}
+```
+
+## 📋 Инструкция по шагам
+
+### 1. Как узнать координаты мониторов
+Чтобы добавить новый монитор в "карту", выполните:
+`xrandr | grep " connected"`
+Ищите строку вида `1920x1080+X+Y`. `X` и `Y` — это ваши точки привязки.
+
+### 2. Как определить заголовок окна
+Для поиска окна скрипту нужна уникальная строка из его заголовка. Выполните при открытом окне:
+`wmctrl -l`
+Выберите уникальное слово (например, для VS Code это часто название проекта).
+
+### 3. Шаблон для добавления нового приложения
+Если вы хотите добавить новое приложение в скрипт, опишите его нейросети так:
+> "Создай скрипт автоматизации:
+> 1. Запустить [Команда запуска]
+> 2. Найти окно по заголовку [Слово]
+> 3. Перенести на воркспейс из `WORKSPACE`, если переменная задана в начале скрипта; иначе на активный воркспейс, определённый при запуске скрипта
+> 4. Разместить на мониторе с координатами [X, Y]" 
+
+### 4. Как выбрать воркспейс
+Если в начале скрипта задана переменная `WORKSPACE`, все окна нужно открывать и переносить в неё:
+```bash
+WORKSPACE=2
+ACTIVE_WORKSPACE="${WORKSPACE:-$(wmctrl -d | awk '$2 == "*" {print $1}')}"
+```
+
+Если `WORKSPACE` не задана, скрипт должен использовать воркспейс, который активен в момент запуска:
+```bash
+ACTIVE_WORKSPACE=$(wmctrl -d | awk '$2 == "*" {print $1}')
+```
+
+Не используйте фиксированные номера воркспейсов вроде `0`, `1`, `2`, если пользователь явно не попросил обратное или не задал `WORKSPACE` в начале скрипта.
+
+### 5. Особенности Flatpak и Chrome
+- **Chrome:** Всегда используйте `--profile-directory="Default"` и `--new-window`, чтобы окна не перемешивались.
+- **Flatpak:** Команду запуска берите из свойств ярлыка в меню (обычно `flatpak run ...`).
+
+### 6. Лаунчер на рабочем столе
+Для каждого нового скрипта автоматизации создавайте `.desktop`-лаунчер в `/home/mazhuravlev/Desktop/`.
+
+Минимальный шаблон:
+```ini
+[Desktop Entry]
+Type=Application
+Name=start-example
+Comment=Launch workspace automation
+Exec=/home/mazhuravlev/start-example.sh
+Path=/home/mazhuravlev
+Terminal=false
+Icon=utilities-terminal
+StartupNotify=false
+```
+
+После создания лаунчера обязательно выполните:
+```bash
+chmod +x /home/mazhuravlev/Desktop/start-example.desktop
+gio set /home/mazhuravlev/Desktop/start-example.desktop metadata::trusted true
+desktop-file-validate /home/mazhuravlev/Desktop/start-example.desktop
+```
+
+---
+
+## 🖥️ Текущая конфигурация (mazhuravlev-H370M-DS3H)
+
+### Схема расположения:
+```text
+              [ HDMI-1-3 ]
+                   |
+               [ HDMI-1 ]
+                   |
+[ DP-1 ]  <--- [ HDMI-0 ] --->  [ DP-3 ]
+```
+*(Центральная башня из трех мониторов + два боковых)*
+
+### Данные xrandr для скриптов:
+| Монитор | Роль | Координаты (X+Y) |
+| :--- | :--- | :--- |
+| **HDMI-1-3** | Верхний центр | `1920x1080+1920+0` |
+| **HDMI-1** | Средний центр | `1920x1080+1920+1080` |
+| **HDMI-0** | Нижний (Main) | `1920x1080+1920+2160` |
+| **DP-1** | Левый | `1920x1080+0+1906` |
+| **DP-3** | Правый | `1920x1080+3840+1870` |
+
+---
+*Generated by Antigravity AI for mazhuravlev*
